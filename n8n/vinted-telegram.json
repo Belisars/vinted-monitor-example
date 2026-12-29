@@ -1,0 +1,242 @@
+{
+  "name": "Send new Vinted listings and price drops to Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Send new Vinted listings and price drops to Telegram\n\n**Who it is for:** people who buy or resell on Vinted and want alerts for one search.\n\n**How it works**\n1. Every 30 minutes the workflow runs a Vinted search through an Apify Actor.\n2. The Actor compares the results with its previous run and returns only new listings and price drops.\n3. The workflow puts them into Telegram messages, 8 listings each.\n\n**Setup**\n1. Create a free Apify account and copy your API token.\n2. In \"Search Vinted\", create a Header Auth credential. Name: `Authorization`. Value: `Bearer YOUR_TOKEN`.\n3. In \"Send to Telegram\", add your bot credential.\n4. Fill in the \"Settings\" node: keyword, site, maximum price, chat ID.\n5. Run the workflow once by hand, then activate it.\n\n**Costs:** the Actor is a paid third-party service, $0.30 per 1,000 returned listings, plus $0.00005 per run. I am also the author of the Actor.\n\n**Limits:** the first run only remembers the current listings and sends nothing. Alerts arrive on the schedule, not instantly. Not affiliated with Vinted.",
+        "width": 520,
+        "height": 640,
+        "color": 4
+      },
+      "id": "note-Overview",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Search\nOne call waits up to 4 minutes. A failed call is repeated twice. If the connection breaks after the Actor has finished, or Telegram rejects a message, those changes are not sent again. They stay in the run's dataset in Apify.",
+        "width": 280,
+        "height": 420
+      },
+      "id": "note-Search",
+      "name": "Search",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        480,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Notify\nNothing is sent when there is nothing new.",
+        "width": 460,
+        "height": 420
+      },
+      "id": "note-Notify",
+      "name": "Notify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "n1",
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        40,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/belizars~vinted-smart-monitor-scraper/run-sync-get-dataset-items?timeout=240",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ searchQueries: [$json.keyword], countries: [$json.vintedSite], priceTo: $json.maxPrice, maxItems: 96, monitorMode: true, onlyChanges: true, skipFirstRun: true, monitorName: $json.monitorName }) }}",
+        "options": {
+          "timeout": 310000
+        }
+      },
+      "id": "n2",
+      "name": "Search Vinted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        540,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// One Telegram message per 8 listings\nconst items = $input.all().map(i => i.json);\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst line = i => {\n  const price = i.changeType === 'price_drop'\n    ? `${i.previousPrice} -> ${i.price} ${i.currency} (-${i.priceDropPercent}%)`\n    : `${i.price} ${i.currency}`;\n  const info = [i.brand, i.size, i.condition].filter(Boolean).join(', ');\n  return `${i.changeType === 'price_drop' ? 'PRICE DROP' : 'NEW'}: ${String(i.title || 'Listing').slice(0, 100)}\\n${price}${info ? ' | ' + info.slice(0, 120) : ''}\\n${i.url}`;\n};\nconst out = [];\nfor (let n = 0; n < items.length; n += 8) {\n  out.push({ json: { text: items.slice(n, n + 8).map(line).map(esc).join('\\n\\n') } });\n}\nreturn out;"
+      },
+      "id": "n3",
+      "name": "Build messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Settings').first().json.telegramChatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "n4",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1060,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s0",
+              "name": "keyword",
+              "value": "nike tech fleece",
+              "type": "string"
+            },
+            {
+              "id": "s1",
+              "name": "vintedSite",
+              "value": "fr",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "maxPrice",
+              "value": 50,
+              "type": "number"
+            },
+            {
+              "id": "s3",
+              "name": "monitorName",
+              "value": "n8n-telegram",
+              "type": "string"
+            },
+            {
+              "id": "s4",
+              "name": "telegramChatId",
+              "value": "YOUR_CHAT_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n5",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Settings\nChange the keyword, Vinted site (`fr`, `de`, `uk`, `it`...), maximum price and Telegram chat ID here. Give every copy of this workflow its own `monitorName`.",
+        "width": 440,
+        "height": 420
+      },
+      "id": "note-Set",
+      "name": "Set values",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -100
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Vinted": {
+      "main": [
+        [
+          {
+            "node": "Build messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build messages": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Search Vinted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
